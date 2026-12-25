@@ -6,6 +6,10 @@ AI/테크 뉴스를 수집해 출처 근거가 있는 카드뉴스를 생성하�
 
 **Instagram:** [@algo__kr](https://instagram.com/algo__kr)
 
+<p align="center"><img src="docs/demo.webp" alt="출처가 확인된 뉴스로 카드뉴스를 만들고 검증되지 않은 게시를 막는 화면" width="800"></p>
+
+<p align="center"><sub>1/3 출처가 확인된 뉴스 수집 → 2/3 근거가 있는 내용으로 카드 제작 → 3/3 검증되지 않은 게시 차단 (실제 대시보드 화면)</sub></p>
+
 ## 현재 안전 계약
 
 - Queue Lineage V2가 출처 metadata·schema version·lineage hash를 검증합니다.
