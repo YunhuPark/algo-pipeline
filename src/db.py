@@ -289,9 +289,20 @@ def mark_queue_error(
             ]
         )
     params.append(queue_id)
+    predicate = "id=?"
+    if increment_retry or not preserve_attempt:
+        # A different worker may have started publishing since this worker read
+        # the row. Never clear its durable attempt or reopen a terminal outcome.
+        predicate += """ AND status='pending' AND ig_post_id IS NULL
+            AND publish_attempt_id IS NULL AND publish_attempt_state='NOT_ATTEMPTED'
+            AND retry_count < 3
+            AND (publish_error_code IS NULL OR publish_error_code IN (
+                'NETWORK_TIMEOUT_BEFORE_PUBLISH', 'RATE_LIMITED_BEFORE_PUBLISH',
+                'TEMPORARY_UPSTREAM_UNAVAILABLE', 'PIPELINE_PRE_PUBLISH_TRANSIENT'
+            ))"""
     with _conn() as conn:
         conn.execute(
-            f"UPDATE queue SET {', '.join(assignments)} WHERE id=?",
+            f"UPDATE queue SET {', '.join(assignments)} WHERE {predicate}",
             tuple(params),
         )
 
