@@ -182,7 +182,7 @@ def test_queue_does_not_mark_failed_as_published():
     with patch("src.agents.content_queue._validate_publish_configuration"), \
          patch("src.agents.content_queue.dequeue_next", return_value=_attested_row()), \
          patch("src.agents.content_queue._run_full_pipeline") as mock_pipeline, \
-         patch("src.agents.content_queue.mark_queue_status") as mock_mark, \
+         patch("src.agents.content_queue.mark_queue_ready") as mock_mark, \
          patch("src.agents.content_queue.mark_queue_error") as mock_error:
 
         mock_pipeline.return_value = PipelineResult(
@@ -212,7 +212,7 @@ def test_queue_generation_only_not_published():
     """생성 전용 실행을 게시 성공으로 기록하지 않음"""
     with patch("src.agents.content_queue.dequeue_next", return_value=_attested_row()), \
          patch("src.agents.content_queue._run_full_pipeline") as mock_pipeline, \
-         patch("src.agents.content_queue.mark_queue_status") as mock_mark:
+         patch("src.agents.content_queue.mark_queue_ready", return_value=True) as mock_mark:
 
         mock_pipeline.return_value = PipelineResult(
             image_paths=[Path("a.png")],
@@ -227,7 +227,7 @@ def test_queue_generation_only_not_published():
 
         res = cq.publish_next(publish_to_ig=False)
         assert res is not None
-        mock_mark.assert_called_with(1, "ready")
+        mock_mark.assert_called_once_with(1)
 
 def test_permalink_failure_distinct_from_publish(mock_pipeline_agents):
     """permalink 조회 실패와 media publish 실패 구분"""

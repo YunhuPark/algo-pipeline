@@ -105,6 +105,42 @@ def test_late_transient_worker_cannot_clear_another_worker_attempt(queue_db, mon
     pipeline.assert_called_once()
 
 
+@pytest.mark.parametrize('status,state,post_id,error,retries', [
+    ('pending', 'STARTED', None, 'PUBLISH_IN_PROGRESS', 0),
+    ('pending', 'UNKNOWN', None, 'UNCERTAIN_EMPTY_POST_ID', 0),
+    ('pending', 'REMOTE_ID_CONFIRMED', 'synthetic-id', None, 0),
+    ('published', 'REMOTE_ID_CONFIRMED', 'synthetic-id', None, 0),
+    ('skipped', 'NOT_ATTEMPTED', None, None, 0),
+    ('ready', 'NOT_ATTEMPTED', None, None, 0),
+    ('pending', 'NOT_ATTEMPTED', None, 'CLAIM_CONTRADICTED', 0),
+    ('pending', 'NOT_ATTEMPTED', None, None, 3),
+])
+def test_late_generation_does_not_overwrite_newer_queue_state(
+    queue_db, monkeypatch, status, state, post_id, error, retries,
+):
+    row_id = db.enqueue_v2(metadata(), CollectionMethod.NEWS_COLLECTOR)
+    before = {}
+    def simulate(*args):
+        with sqlite3.connect(queue_db) as conn:
+            conn.execute('UPDATE queue SET status=?, publish_attempt_state=?, ig_post_id=?, '
+                'publish_attempt_id=?, publish_error_code=?, retry_count=? WHERE id=?',
+                (status, state, post_id, 'other-worker' if state != 'NOT_ATTEMPTED' else None,
+                 error, retries, row_id))
+        before.update(row_at(queue_db, row_id))
+        return replace(_result(), publish_requested=False, failure_stage=None, publish_attempt_id=None)
+    monkeypatch.setattr(content_queue, '_run_full_pipeline', Mock(side_effect=simulate))
+    assert content_queue.publish_next(publish_to_ig=False) is None
+    assert row_at(queue_db, row_id) == before
+
+
+def test_generation_marks_an_unchanged_pending_row_ready(queue_db, monkeypatch):
+    row_id = db.enqueue_v2(metadata(), CollectionMethod.NEWS_COLLECTOR)
+    result = replace(_result(), publish_requested=False, failure_stage=None, publish_attempt_id=None)
+    monkeypatch.setattr(content_queue, '_run_full_pipeline', Mock(return_value=result))
+    assert content_queue.publish_next(publish_to_ig=False)['id'] == row_id
+    assert row_at(queue_db, row_id)['status'] == 'ready'
+
+
 def test_failed_generation_is_not_marked_ready_even_with_paths(queue_db, monkeypatch):
     row_id = db.enqueue_v2(metadata(), CollectionMethod.NEWS_COLLECTOR)
     failure = replace(_result(error='CLAIM_CONTRADICTED'), generation_succeeded=False, publish_requested=False)

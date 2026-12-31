@@ -25,7 +25,7 @@ from src.db import (
     start_publish_attempt,
     store_queue_ig_post_id,
     complete_queue_publish,
-    mark_queue_status,
+    mark_queue_ready,
     queue_count,
     get_queue,
 )
@@ -234,7 +234,9 @@ def publish_next(publish_to_ig: bool = True) -> dict[str, Any] | None:
                 return {"id": queue_id, "topic": topic, "paths": res.image_paths}
             else:
                 # generation only
-                mark_queue_status(queue_id, "ready")
+                if not mark_queue_ready(queue_id):
+                    print(f"  [ContentQueue] 생성 중 큐 상태가 변경됨 (큐 id={queue_id})")
+                    return None
                 return {"id": queue_id, "topic": topic, "paths": res.image_paths}
         elif type(res) == list and len(res) > 0: # fallback for paths directly
             # shouldn't happen but just in case
