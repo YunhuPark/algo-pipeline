@@ -1,0 +1,88 @@
+name: Verify merged PR 24
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/verify-merged-pr24.yml
+      - docs/merged-pr24-verification.md
+
+permissions:
+  contents: read
+
+jobs:
+  merged-commit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ALGO_ENV: test
+      OPENAI_API_KEY: test-key
+      TAVILY_API_KEY: test-key
+      AGENT_AUTO_UPLOAD: 'false'
+      AGENT_DRY_RUN: 'true'
+      IG_ACCESS_TOKEN: ''
+      IG_USER_ID: ''
+      IG_IMAGE_BASE_URL: ''
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Check out the immutable PR 24 merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: b8330d799e3569859b903415d712b7e251c28ca9
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -e . pytest
+      - name: Compile the checked-out merge commit
+        run: python -m compileall -q src tests
+      - name: Verify commit and run isolated regressions
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import socket
+          import subprocess
+          import sys
+          import tempfile
+          import pytest
+
+          expected = "b8330d799e3569859b903415d712b7e251c28ca9"
+          actual = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert actual == expected, (actual, expected)
+          print("Verified checkout:", actual, flush=True)
+          patterns = ("*.db", "*.db-wal", "*.db-shm")
+          databases = lambda: [str(p) for pattern in patterns for p in Path.cwd().rglob(pattern)]
+          assert not databases(), "Unexpected database in checkout before tests"
+          connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+          def guarded(original):
+              def call(sock, address):
+                  if isinstance(address, tuple) and address[0] in {"127.0.0.1", "::1"}:
+                      return original(sock, address)
+                  raise AssertionError("External network is disabled for merge verification")
+              return call
+
+          socket.socket.connect = guarded(connect)
+          socket.socket.connect_ex = guarded(connect_ex)
+          for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+              os.environ.pop(key, None)
+          with tempfile.TemporaryDirectory(prefix="algo-merged-pr24-") as temp:
+              os.environ["ALGO_DB_PATH"] = str(Path(temp) / "queue.sqlite")
+              os.environ["TRACKING_DB_PATH"] = str(Path(temp) / "tracking.sqlite")
+              result = pytest.main(["tests", "-q", "--tb=short"])
+          after = databases()
+          print(json.dumps({"verified_commit": actual, "pytest_exit_code": int(result),
+                            "checkout_databases_after": after, "external_network_blocked": True,
+                            "actual_publication": False}), flush=True)
+          assert not after, "Tests wrote a database into the checkout"
+          sys.exit(result)
+          PY
