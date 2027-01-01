@@ -25,7 +25,7 @@ from src.db import (
     start_publish_attempt,
     store_queue_ig_post_id,
     complete_queue_publish,
-    mark_queue_status,
+    mark_queue_ready,
     queue_count,
     get_queue,
 )
@@ -209,28 +209,34 @@ def publish_next(publish_to_ig: bool = True) -> dict[str, Any] | None:
                 attempt_id, before_publish, on_remote_id, source_lineage,
             )
 
-        if res and hasattr(res, 'image_paths') and res.image_paths:
+        # Classify failure before inspecting images: transient generation errors
+        # often have no rendered output, but still carry a useful disposition.
+        if isinstance(res, PipelineResult) and (
+            not res.generation_succeeded
+            or (res.publish_requested and not (res.publish_succeeded and res.ig_post_id))
+        ):
+            print(f"  [ContentQueue] 파이프라인 실패 (큐 id={queue_id}): {res.error_code}")
+            retryable = (
+                res.publish_attempt_state == PublishAttemptState.NOT_ATTEMPTED
+                and res.error_code in RETRYABLE_PRE_PUBLISH_ERRORS
+            )
+            mark_queue_error(
+                queue_id,
+                res.error_code or "UNKNOWN_PIPELINE_ERROR",
+                increment_retry=retryable,
+                preserve_attempt=not retryable,
+            )
+            return None
+        elif isinstance(res, PipelineResult) and res.image_paths:
             if res.publish_requested:
-                if res.publish_succeeded and res.ig_post_id:
-                    complete_queue_publish(queue_id, attempt_id, res.ig_post_id)
-                    print(f"  [ContentQueue] 발행 완료: {topic} ({len(res.image_paths)}장)")
-                    return {"id": queue_id, "topic": topic, "paths": res.image_paths}
-                else:
-                    print(f"  [ContentQueue] 게시 실패 (큐 id={queue_id}): {res.error_code}")
-                    retryable = (
-                        res.publish_attempt_state == PublishAttemptState.NOT_ATTEMPTED
-                        and res.error_code in RETRYABLE_PRE_PUBLISH_ERRORS
-                    )
-                    mark_queue_error(
-                        queue_id,
-                        res.error_code or "UNKNOWN_PIPELINE_ERROR",
-                        increment_retry=retryable,
-                        preserve_attempt=not retryable,
-                    )
-                    return None
+                complete_queue_publish(queue_id, attempt_id, res.ig_post_id)
+                print(f"  [ContentQueue] 발행 완료: {topic} ({len(res.image_paths)}장)")
+                return {"id": queue_id, "topic": topic, "paths": res.image_paths}
             else:
                 # generation only
-                mark_queue_status(queue_id, "ready")
+                if not mark_queue_ready(queue_id):
+                    print(f"  [ContentQueue] 생성 중 큐 상태가 변경됨 (큐 id={queue_id})")
+                    return None
                 return {"id": queue_id, "topic": topic, "paths": res.image_paths}
         elif type(res) == list and len(res) > 0: # fallback for paths directly
             # shouldn't happen but just in case
